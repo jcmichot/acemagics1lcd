@@ -7,10 +7,15 @@ local time, CPU utilization and load averages on the S1's 170 × 320 LCD.
 The lower right field can stay fixed or cycle through a list of measurements.
 The monitor runs in C on a headless FreeBSD host using base system libraries.
 
-![Five screenshots of the S1 display showing CPU frequency, NVMe temperature, uptime, network traffic and ZFS health](docs/modes.png)
+<p align="center">
+  <img src="docs/acemagics1lcd-stable.gif" width="340" height="640" alt="Beastie walking above the CPU power gauge and striking the divider with a hammer">
+</p>
 
-These screenshots come from the program's demo renderer. The values are illustrative.
-Click any mode below for its individual screenshot.
+The animation shows the LCD renderer with sample readings. Beastie is
+[enabled by default](#beastie-animation). Use `-B` for a static display.
+
+[Compare all five display modes](docs/modes.png) or select a mode below
+to see its screenshot.
 
 | Mode | Lower right field | Data source |
 | --- | --- | --- |
@@ -73,6 +78,7 @@ rotation = 5
 interval = 2
 interface = re0
 reverse = no
+beastie = yes
 ```
 
 | Key | Default | Option | Meaning |
@@ -82,6 +88,7 @@ reverse = no
 | `interval` | `2` | `-i` | Refresh delay from 1 to 60 seconds |
 | `interface` | `auto` | `-I` | First UP non-loopback interface or an explicit name |
 | `reverse` | `no` | `-r` / `-u` | Rotate 180 degrees or restore upright orientation |
+| `beastie` | `yes` | `-b` / `-B` | Enable or disable the animated daemon |
 
 Use one assignment per line. A hash starts a comment. Names in a list
 must be distinct and contain no spaces. The default cycle starts with
@@ -101,6 +108,26 @@ s1lcd -c /tmp/lab.conf -C -m nvme,zfs -R 15
 s1lcd -c /dev/null -C
 s1lcd -w -m freq,nvme,network -R 5 -I re0
 ```
+
+## Beastie animation
+
+To disable the animation, set `beastie = no` in `/usr/local/etc/s1lcd.conf` and restart the service.
+The default is on, including with older configuration files that omit this key. Use `-b` to enable it or `-B` to disable it for one run.
+The last of these flags wins, including in `s1lcd_flags`. Check with
+`s1lcd -C -b`. The two PPM export modes show a single hammer strike.
+Text monitoring with `-w` does not run the animation.
+
+To preview the animation on the LCD before installation, stop any running
+instance and run `./s1lcd -b` from the build directory. Press Ctrl-C before
+restarting the installed service.
+
+The 20 poses in `sprites.h` are adapted from the [FreeBSD daemon with a hammer](https://www.freebsd.org/gifs/daemon_hammer.jpg). The monitor prepares them in both directions in
+RGB565 at startup. A crossing takes 12 seconds, with a strike every two
+seconds. The full loop takes 24 seconds at a target of ten frames per second.
+Each normal step sends one partial USB report. The program sleeps between
+deadlines and skips missed poses if a transfer takes too long. Sensor reads
+and field rotation keep their own schedules. The GIF is a demo captured
+from the renderer at double size. Runtime requires no external artwork.
 
 ## Run as a service
 
@@ -162,3 +189,24 @@ a non-ONLINE pool over ONLINE and a failure over DEGRADED.
 The initial frame is followed by heartbeat packets and updates to changed
 rectangles. The implementation uses RGB565 and the
 [documented S1 USB protocol](https://github.com/tjaworski/AceMagic-S1-LED-TFT-Linux).
+
+## Measuring animation overhead
+
+This optional benchmark runs 5,000 loops without waiting. It measures
+process CPU time for the animation and USB packet construction only.
+
+```sh
+cc -O2 tests/animation-bench.c beastie.c panel.c metrics.c -lzfs -lm -o /tmp/s1bench
+/tmp/s1bench
+```
+
+For an end-to-end comparison, stop any running instance first. Run each
+command separately on the same machine and compare user and system CPU time.
+Both runs use the same sensors and a two-second refresh interval.
+
+```sh
+/usr/bin/time -p timeout 120 ./s1lcd -m freq -i 2 -b
+/usr/bin/time -p timeout 120 ./s1lcd -m freq -i 2 -B
+```
+
+A timeout status of 124 is expected after each two-minute run.

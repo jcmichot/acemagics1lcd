@@ -113,5 +113,28 @@ int selftest(void)
     if (update(a, b, receive) || memcmp(ram, a, BYTES))
         return 1;
     printf(" all_tiles=%d\n", count);
+    for (int flip = 0; flip <= 1; flip++) {
+        beastie_init(flip);
+        memset(a, 0, BYTES);
+        beastie_draw(a, 0);
+        memcpy(ram, a, BYTES);
+        count = 0;
+        for (unsigned tick = 1; tick <= 240; tick++) {
+            memset(b, 0, BYTES);
+            beastie_draw(b, tick);
+            if (beastie_step(a, tick - 1, tick, receive) || memcmp(ram, b, BYTES) ||
+                memcmp(a, b, BYTES) || count != (int)tick)
+                return 1;
+        }
+        count = 0;
+        if (beastie_step(a, 0, 0, receive) || count || beastie_step(a, 0, 120, receive) ||
+            count != 2)
+            return 1;
+        beastie_draw(b, 120);
+        if (memcmp(ram, b, BYTES))
+            return 1;
+        printf("PASS Beastie flip=%d 240 ticks, one report/tick, delayed frame recovery\n",
+               flip);
+    }
     return 0;
 }

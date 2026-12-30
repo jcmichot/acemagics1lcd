@@ -37,11 +37,12 @@ int option_set(struct options *out, const char *key, const char *value)
         if (strlen(value) >= sizeof out->nic || strpbrk(value, " \t\r\n"))
             return -1;
         strcpy(out->nic, !strcmp(value, "auto") ? "" : value);
-    } else if (!strcmp(key, "reverse")) {
+    } else if (!strcmp(key, "reverse") || !strcmp(key, "beastie")) {
+        int *flag = !strcmp(key, "reverse") ? &out->reverse : &out->beastie;
         if (!strcasecmp(value, "yes"))
-            out->reverse = 1;
+            *flag = 1;
         else if (!strcasecmp(value, "no"))
-            out->reverse = 0;
+            *flag = 0;
         else
             return -1;
     } else
@@ -100,7 +101,8 @@ int config_load(struct options *out, const char *path, int required)
         rc = 0;
     goto done;
 invalid:
-    warnx("%s:%u: invalid setting (expected modes, rotation, interval, interface or reverse)",
+    warnx("%s:%u: invalid setting (expected modes, rotation, interval, interface, reverse or "
+          "beastie)",
           path, number);
 done:
     free(line);
@@ -114,4 +116,5 @@ void config_print(const struct options *o)
         printf("%s%s", i ? "," : "", modes[o->rotation.order[i]]);
     printf("\nrotation=%u\ninterval=%d\ninterface=%s\nreverse=%s\n", o->rotation.duration,
            o->interval, o->nic[0] ? o->nic : "auto", o->reverse ? "yes" : "no");
+    printf("beastie=%s\n", o->beastie ? "yes" : "no");
 }

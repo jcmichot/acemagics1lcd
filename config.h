@@ -7,10 +7,10 @@
 
 struct options {
     struct rotation rotation;
-    int interval, reverse;
+    int interval, reverse, beastie;
     char nic[16];
 };
-#define DEFAULT_OPTIONS {.rotation = DEFAULT_ROTATION, .interval = 2}
+#define DEFAULT_OPTIONS {.rotation = DEFAULT_ROTATION, .interval = 2, .beastie = 1}
 int option_set(struct options *, const char *, const char *);
 int config_load(struct options *, const char *, int);
 void config_print(const struct options *);

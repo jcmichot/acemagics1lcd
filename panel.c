@@ -60,22 +60,29 @@ static void field(int cx, int y, const char *name, int n, const char *suffix)
 }
 void render(const struct metrics *m, uint8_t *out)
 {
+    static uint8_t background[BYTES];
+    static int ready;
+    if (!ready) {
+        pixels = background;
+        /* Keep the power ring static for cheap incremental refreshes. */
+        for (int y = 0; y < HEIGHT; y++)
+            for (int x = 0; x < WIDTH; x++) {
+                unsigned c = 0x081020 + (unsigned)(y / 24) * 0x10102;
+                double r = hypot(x - 85, y - 145);
+                if (r < 73)
+                    c = 0x091426;
+                if (r >= 68 && r < 72 && y < 185)
+                    c = x < 85 ? BLUE : MINT;
+                if (r >= 63 && r < 64 && y < 181)
+                    c = 0x234261;
+                if ((y == 58 || y == 241 || y == 283) && x > 11 && x < 158)
+                    c = 0x254362;
+                dot(x, y, c);
+            }
+        ready = 1;
+    }
+    memcpy(out, background, BYTES);
     pixels = out;
-    /* Keep the power ring static for cheap incremental refreshes. */
-    for (int y = 0; y < HEIGHT; y++)
-        for (int x = 0; x < WIDTH; x++) {
-            unsigned c = 0x081020 + (unsigned)(y / 24) * 0x10102;
-            double r = hypot(x - 85, y - 145);
-            if (r < 73)
-                c = 0x091426;
-            if (r >= 68 && r < 72 && y < 185)
-                c = x < 85 ? BLUE : MINT;
-            if (r >= 63 && r < 64 && y < 181)
-                c = 0x234261;
-            if ((y == 58 || y == 241 || y == 283) && x > 11 && x < 158)
-                c = 0x254362;
-            dot(x, y, c);
-        }
     field(43, 15, "CPU TEMP", m->temp, "*C");
     field(127, 15, "MEM LOAD", m->memory, "%");
     label(85, 106, 1, BLUE, "CPU POWER");
@@ -135,6 +142,22 @@ static void little(uint8_t *dst, int v)
     dst[0] = v;
     dst[1] = v >> 8;
 }
+/* Native panel coordinates. A report contains at most 2048 RGB565 pixels. */
+int send_rect(const uint8_t *frame, int x, int y, int w, int h, int (*send_report)(uint8_t *))
+{
+    if (w < 1 || h < 1 || w > 255 || h > 255 || x < 0 || y < 0 || x > HEIGHT - w ||
+        y > WIDTH - h || w * h > 2048)
+        return -1;
+    uint8_t b[REPORT] = {0x55, 0xa2};
+    little(b + 2, x);
+    little(b + 4, y);
+    b[6] = w;
+    b[7] = h;
+    for (int j = 0; j < h; j++)
+        memcpy(b + 8 + 2 * j * w, frame + 2 * ((y + j) * HEIGHT + x), 2 * w);
+    return send_report(b);
+}
+
 int update(const uint8_t *frame, const uint8_t *old, int (*send_report)(uint8_t *))
 {
     uint8_t b[REPORT];
@@ -158,7 +181,11 @@ int update(const uint8_t *frame, const uint8_t *old, int (*send_report)(uint8_t 
     for (int y = 0; y < WIDTH; y += 40)
         for (int x = 0; x < HEIGHT; x += 50) {
             int left = x + 50, right = x - 1, top = y + 40, bottom = y - 1;
-            for (int j = y; j < y + 40 && j < WIDTH; j++)
+            int width = x + 50 > HEIGHT ? HEIGHT - x : 50;
+            for (int j = y; j < y + 40 && j < WIDTH; j++) {
+                int row = 2 * (j * HEIGHT + x);
+                if (!memcmp(frame + row, old + row, 2 * width))
+                    continue;
                 for (int i = x; i < x + 50 && i < HEIGHT; i++) {
                     int p = 2 * (j * HEIGHT + i);
                     if (frame[p] == old[p] && frame[p + 1] == old[p + 1])
@@ -172,19 +199,10 @@ int update(const uint8_t *frame, const uint8_t *old, int (*send_report)(uint8_t 
                     if (j > bottom)
                         bottom = j;
                 }
+            }
             if (right < left)
                 continue;
-            memset(b, 0, sizeof b);
-            b[0] = 0x55;
-            b[1] = 0xa2;
-            little(b + 2, left);
-            little(b + 4, top);
-            b[6] = right - left + 1;
-            b[7] = bottom - top + 1;
-            for (int j = top; j <= bottom; j++)
-                memcpy(b + 8 + 2 * (j - top) * b[6], frame + 2 * (j * HEIGHT + left),
-                       2 * b[6]);
-            if (send_report(b))
+            if (send_rect(frame, left, top, right - left + 1, bottom - top + 1, send_report))
                 return -1;
         }
     return 0;

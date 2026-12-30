@@ -1,13 +1,13 @@
 CC ?= cc
 CFLAGS ?= -O2
 PREFIX ?= /usr/local
-SRC = main.c panel.c test.c metrics.c config.c
+SRC = main.c beastie.c panel.c test.c metrics.c config.c
 BINDIR = $(DESTDIR)$(PREFIX)/bin
 ETCDIR = $(DESTDIR)$(PREFIX)/etc
 
 all: s1lcd
 
-s1lcd: $(SRC) panel.h config.h
+s1lcd: $(SRC) panel.h config.h sprites.h
 	$(CC) $(CFLAGS) -std=gnu11 -Wall -Wextra -DCONFIG_PATH='"$(PREFIX)/etc/s1lcd.conf"' $(SRC) $(LDFLAGS) -o $@ -lusb -lzfs -lm
 
 test: s1lcd rotation-test

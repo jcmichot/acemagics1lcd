@@ -177,7 +177,7 @@ static void report(const struct metrics *m)
     puts("");
     fflush(stdout);
 }
-static int display(int flip, int interval)
+static int display(int flip, int interval, int animate)
 {
     static uint8_t frame[BYTES], old[BYTES];
     int rc = -1, claimed = 0, detached = 0, first = 1;
@@ -208,44 +208,74 @@ static int display(int flip, int interval)
         if (send_report(orientation) || heartbeat(0xf3) || heartbeat(0xf2))
             goto done;
     }
-    double start = seconds();
+    unsigned tick = 0;
+    animate = animate && !watch;
+    if (animate)
+        beastie_init(flip);
+    double start = seconds(), next_beat = start + 1;
     while (!stopping) {
         double elapsed = seconds() - start;
         unsigned long slot = (unsigned long)elapsed / rotation.duration;
         struct metrics m = {.mode = current_mode(&rotation, (unsigned long)elapsed)};
         sample(&m);
-        render(&m, frame);
-        if (flip)
-            for (int i = 0; i < BYTES / 2; i += 2)
-                for (int k = 0; k < 2; k++) {
-                    int j = BYTES - 2 - i + k;
-                    uint8_t tmp = frame[i + k];
-                    frame[i + k] = frame[j];
-                    frame[j] = tmp;
-                }
+        if (!watch) {
+            render(&m, frame);
+            if (flip)
+                for (int i = 0; i < BYTES / 2; i += 2)
+                    for (int k = 0; k < 2; k++) {
+                        int j = BYTES - 2 - i + k;
+                        uint8_t tmp = frame[i + k];
+                        frame[i + k] = frame[j];
+                        frame[j] = tmp;
+                    }
+            if (animate)
+                beastie_draw(frame, tick);
+        }
         if (watch) {
             printf("t=%.1f ", elapsed);
             report(&m);
         } else if (update(frame, first ? NULL : old, send_report))
             goto done;
-        memcpy(old, frame, BYTES);
-        /* Start the first time slot once the full frame has been accepted. */
-        if (first && !watch)
+        if (!watch)
+            memcpy(old, frame, BYTES);
+        if (first && !watch) {
             start = seconds();
+            next_beat = start + 1;
+        }
         first = 0;
         double due = seconds() + interval;
         if (rotation.count > 1)
             due = fmin(due, start + (double)rotation.duration * (slot + 1));
+
+        /* Sleep to the earliest deadline. USB latency never creates a queue
+         * of old frames. Sensor sampling stays independent of animation. */
         while (!stopping) {
-            double remaining = due - seconds();
-            if (remaining <= 0)
+            double now = seconds();
+            if (!watch && now >= next_beat) {
+                if (heartbeat(0xf2))
+                    goto done;
+                next_beat = start + floor(now - start) + 1;
+                continue;
+            }
+            double wake = watch ? due : fmin(due, next_beat);
+            if (animate) {
+                double position = floor((now - start) * 10);
+                unsigned current = (unsigned)fmod(position, 240);
+                if (current != tick) {
+                    if (beastie_step(old, tick, current, send_report))
+                        goto done;
+                    tick = current;
+                    now = seconds();
+                }
+                wake = fmin(wake, start + (position + 1) / 10);
+            }
+            if (now >= due)
                 break;
-            if (remaining < 1)
-                usleep((useconds_t)(remaining * 1000000));
-            else
-                sleep(1);
-            if (!watch && !stopping && heartbeat(0xf2))
-                goto done;
+            if (wake > now) {
+                double delay = wake - now;
+                struct timespec nap = {(time_t)delay, (long)((delay - floor(delay)) * 1e9)};
+                nanosleep(&nap, NULL);
+            }
         }
     }
     rc = 0;
@@ -264,13 +294,17 @@ int main(int argc, char **argv)
 {
     int ch, probe = 0, check = 0, test = 0;
     const char *path = NULL, *demo = NULL, *file = NULL;
-    const char *keys[] = {"modes", "rotation", "interval", "interface", "reverse"};
-    const char *overrides[5] = {0};
+    const char *keys[] = {"modes", "rotation", "interval", "interface", "reverse", "beastie"};
+    const char *overrides[sizeof keys / sizeof *keys] = {0};
     struct options settings = DEFAULT_OPTIONS;
     /* Hold command-line overrides until the selected file has been read.
      * This keeps precedence independent of where -c occurs. */
-    while ((ch = getopt(argc, argv, "c:Crum:R:I:i:np:d:tw")) != -1)
+    while ((ch = getopt(argc, argv, "bBc:Crum:R:I:i:np:d:tw")) != -1)
         switch (ch) {
+        case 'b':
+        case 'B':
+            overrides[5] = ch == 'b' ? "yes" : "no";
+            break;
         case 'c':
             file = optarg;
             break;
@@ -346,6 +380,10 @@ int main(int argc, char **argv)
             .health = "ONLINE"};
         uint8_t frame[BYTES];
         render(&d, frame);
+        if (settings.beastie) {
+            beastie_init(0);
+            beastie_draw(frame, 15);
+        }
         return preview(demo, frame) != 0;
     }
 #ifdef __FreeBSD__
@@ -361,6 +399,10 @@ int main(int argc, char **argv)
         if (path) {
             uint8_t frame[BYTES];
             render(&m, frame);
+            if (settings.beastie) {
+                beastie_init(0);
+                beastie_draw(frame, 15);
+            }
             if (preview(path, frame))
                 err(1, "%s", path);
         }
@@ -370,7 +412,7 @@ int main(int argc, char **argv)
     signal(SIGTERM, stop);
     if (!watch && libusb_init(NULL))
         errx(1, "libusb_init failed");
-    int result = display(settings.reverse, settings.interval);
+    int result = display(settings.reverse, settings.interval, settings.beastie);
     if (!watch)
         libusb_exit(NULL);
     return result != 0;
@@ -379,9 +421,11 @@ int main(int argc, char **argv)
 #endif
 
 usage:
-    fprintf(stderr, "usage: s1lcd [-c file] [-C] [-r | -u] [-i seconds] [-m mode[,mode...]] "
-                    "[-R seconds] [-I "
-                    "interface]\n             [-n | -w | -p live.ppm | -d demo.ppm | -t]\n"
-                    "modes: auto (default) or a list from freq,nvme,uptime,network,zfs\n");
+    fprintf(
+        stderr,
+        "usage: s1lcd [-c file] [-C] [-r | -u] [-b | -B] [-i seconds] [-m mode[,mode...]] "
+        "[-R seconds] [-I "
+        "interface]\n             [-n | -w | -p live.ppm | -d demo.ppm | -t]\n"
+        "modes: auto (default) or a list from freq,nvme,uptime,network,zfs\n");
     return 2;
 }

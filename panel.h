@@ -39,5 +39,9 @@ double active_ghz(double base, double aperf, double mperf);
 void render(const struct metrics *, uint8_t *);
 int preview(const char *, const uint8_t *);
 int update(const uint8_t *, const uint8_t *, int (*)(uint8_t *));
+void beastie_init(int flip);
+void beastie_draw(uint8_t *, unsigned);
+int beastie_step(uint8_t *, unsigned, unsigned, int (*)(uint8_t *));
+int send_rect(const uint8_t *, int, int, int, int, int (*)(uint8_t *));
 int selftest(void);
 #endif
