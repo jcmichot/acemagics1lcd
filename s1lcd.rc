@@ -1,0 +1,34 @@
+#!/bin/sh
+# PROVIDE: s1lcd
+# REQUIRE: LOGIN
+# KEYWORD: shutdown
+
+. /etc/rc.subr
+name=s1lcd
+rcvar=s1lcd_enable
+load_rc_config "$name"
+: ${s1lcd_enable:=NO}
+: ${s1lcd_flags:=""}
+: ${s1lcd_config:="/usr/local/etc/s1lcd.conf"}
+
+# Track the supervisor, so stop also terminates its restart loop.
+pidfile=/var/run/s1lcd.pid
+command=/usr/sbin/daemon
+program=/usr/local/bin/s1lcd
+required_files="$s1lcd_config"
+start_precmd=s1lcd_check
+extra_commands="configtest"
+configtest_cmd=s1lcd_check
+
+# rc.subr would otherwise pass application flags to daemon(8).
+app_flags=$s1lcd_flags
+s1lcd_flags=""
+command_args="-r -R 10 -P $pidfile -S -T s1lcd $program -c \"$s1lcd_config\" $app_flags"
+
+s1lcd_check()
+{
+    # Split rc.conf flags into arguments without evaluating shell expressions.
+    "$program" -C -c "$s1lcd_config" $app_flags
+}
+
+run_rc_command "$1"
